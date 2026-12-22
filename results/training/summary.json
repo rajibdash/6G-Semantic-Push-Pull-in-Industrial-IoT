@@ -1,0 +1,26 @@
+{
+  "samples": {
+    "train": 188915,
+    "val": 63233,
+    "test": 62980
+  },
+  "epochs": 13,
+  "threshold_deg": 0.6,
+  "prediction": {
+    "Neural network": {
+      "mae_deg": 0.3114162417760147,
+      "rmse_deg": 0.47451800988134607,
+      "r2": 0.5687223559295869
+    },
+    "Age table": {
+      "mae_deg": 0.33761438639974917,
+      "rmse_deg": 0.5476746824855313,
+      "r2": 0.42549094770870965
+    }
+  },
+  "seeds_better_on_both": {
+    "0.10": 5,
+    "0.30": 5
+  },
+  "evaluation_seeds": 5
+}

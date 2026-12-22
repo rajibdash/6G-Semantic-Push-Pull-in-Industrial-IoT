@@ -31,29 +31,61 @@ the **6G Semantic Layer (6G SL)** orchestrates a semantic push-pull co-design vi
 
 ### 1.3 Repository Structure and Reading Guide
 
+**Repository and simulation code author:** Rajib Dash. The paper it is based on is credited in Section 1.5.
+
 ```text
 6G-Semantic-Push-Pull-in-Industrial-IoT/
-├── README.md                                 # Design documentation (this file)
-├── Semantic Push-Pull in Industrial IoT.pdf  # Source paper
-├── figures/                                  # Figures cropped from the paper
-│   ├── fig1-architecture.png
-│   ├── fig2-pareto-frontier.png
-│   └── fig3-normalized-costs.png
+├── README.md                    # Design documentation (this file)
+├── Semantic Push-Pull in Industrial IoT.pdf   # Source paper
+├── run_simulation.py            # Runs all experiments, writes tables and figures
+├── train_model.py               # Trains and evaluates the learned pull policy
+├── requirements.txt             # Python dependencies
+├── semantic_pushpull/           # Simulation package
+│   ├── __init__.py
+│   ├── config.py                # All parameters, split into "paper" and "assumed"
+│   ├── plant.py                 # Pendulum model, LQR gains, noise
+│   ├── channel.py               # Rayleigh fading and outage
+│   ├── estimator.py             # AoI counters, predictor, SER
+│   ├── controller.py            # Algorithm 1
+│   ├── schedulers.py            # 6G SL arbitration and the four baselines
+│   ├── simulator.py             # Closed loop that connects all blocks
+│   ├── metrics.py               # Error, energy, traffic, fairness, joint cost
+│   ├── experiments.py           # Outage sweep, ablation, sensitivity
+│   ├── learned.py               # Neural network and learned pull rule
+│   └── plots.py                 # Figures
+├── models/pull_policy.npz       # Trained network
+├── results/                     # Generated tables and figures
+│   └── training/                # Training curves and learned-policy evaluation
+├── tests/                       # Automated tests
+├── figures/                     # Figures cropped from the paper
 ├── LICENSE
 └── .gitignore
 ```
 
-| File | What it does | Used in |
-|---|---|---|
-| `README.md` | Explains the architecture, equations, control logic, configuration, and results | – |
-| `Semantic Push-Pull in Industrial IoT.pdf` | Authoritative source for every equation and reported number | All sections |
-| `figures/fig1-architecture.png` | Shows the controller, 6G SL, wireless network, and plants | Section 1.4 |
-| `figures/fig2-pareto-frontier.png` | Shows tracking error against uplink rate | Section 6.2 |
-| `figures/fig3-normalized-costs.png` | Compares four normalized costs per method | Section 6.3 |
-| `LICENSE` | MIT license for the repository | – |
-| `.gitignore` | Keeps generated and local files out of Git | – |
+**Code guide**
 
-The repository contains no simulation source code. The control logic is documented as pseudocode in Section 4.3 and explained step by step in Section 4.4.
+| File | Main contents | Implements |
+|---|---|---|
+| `config.py` | `SimConfig` | Table in Section 5.1 plus assumed values |
+| `plant.py` | `PlantBank`, `discretize`, `lqr_gain` | Eqs. (1), (2) |
+| `channel.py` | `RayleighUplink`, `mean_sinr_for_outage` | Eq. (4) and the outage formula |
+| `estimator.py` | `Estimator`, `update_aoi` | Eqs. (6) to (10) |
+| `controller.py` | `semantic_controller`, `baseline_controller` | Algorithm 1 |
+| `schedulers.py` | `SemanticUplink`, `PureETUplink`, `RoundRobinUplink`, `MaxAoIUplink`, `RandomUplink`, `top_m`, `downlink_priority` | Eqs. (3), (13) to (16) |
+| `simulator.py` | `simulate`, `RunResult` | Order of operations within a slot |
+| `metrics.py` | `summarize`, `jain_index` | Eqs. (11), (12) and Section 6.1 metrics |
+| `experiments.py` | Job lists, parallel runner, averaging, CSV output | Section 7 |
+| `learned.py` | `ErrorModel`, `LearnedPull`, `train` | Section 8 |
+| `plots.py` | One function per figure | Figures in Sections 7 and 8 |
+
+**Which code makes the decisions (the agents)**
+
+| Agent | Decision | Code |
+|---|---|---|
+| Sensor | When to push a measurement | `SemanticUplink` in `schedulers.py` |
+| 6G Semantic Layer | Who gets uplink and downlink slots | `top_m` and `downlink_priority` in `schedulers.py` |
+| Edge controller, rule-based | What to command, when to stay silent, when to pull | `semantic_controller` in `controller.py` |
+| Edge controller, learned | When to pull, from predicted error | `LearnedPull` in `learned.py` |
 
 **Where to look**
 
@@ -65,7 +97,9 @@ The repository contains no simulation source code. The control logic is document
 | Design the sensor, scheduler, or controller | Sections 4.1 to 4.3 |
 | Split the design into blocks with inputs and outputs | Section 4.5 |
 | Choose or tune parameters | Sections 5.1 and 5.5 |
-| Compare against baseline schedulers | Section 6 |
+| Compare against baseline schedulers | Section 6 (paper) and Section 7 (this code) |
+| Run or change the simulation | Section 7 |
+| Train the learned policy | Section 8 |
 
 ### 1.4 System Architecture
 
@@ -101,12 +135,14 @@ Each plant $i \in \lbrace 1,\dots,N\rbrace$ is an inverted pendulum on a cart, a
 Linearizing around the upright equilibrium and applying a zero-order hold with sampling period $T_s$ gives the dynamics (1) and the full-state measurement (2):
 
 ```math
-\mathbf{x}_i(k+1) = \mathbf{A}_i \mathbf{x}_i(k) + \mathbf{B}_i u_i(k) + \mathbf{w}_i(k), \qquad \mathbf{w}_i(k) \sim \mathcal{N}(\mathbf{0}, \mathbf{Q}_w) \tag{1}
+\mathbf{x}_i(k+1) = \mathbf{A}_i \mathbf{x}_i(k) + \mathbf{B}_i u_i(k) + \mathbf{w}_i(k) \tag{1}
 ```
 
 ```math
-\mathbf{y}_i(k) = \mathbf{C}\,\mathbf{x}_i(k) + \mathbf{v}_i(k), \qquad \mathbf{C} = \mathbf{I}_4, \quad \mathbf{v}_i(k) \sim \mathcal{N}(\mathbf{0}, \mathbf{R}_v) \tag{2}
+\mathbf{y}_i(k) = \mathbf{C}\,\mathbf{x}_i(k) + \mathbf{v}_i(k) \tag{2}
 ```
+
+The process noise is $\mathbf{w}_i(k) \sim \mathcal{N}(\mathbf{0}, \mathbf{Q}_w)$, the measurement noise is $\mathbf{v}_i(k) \sim \mathcal{N}(\mathbf{0}, \mathbf{R}_v)$, and the full state is observed, so $\mathbf{C} = \mathbf{I}_4$.
 
 The input $u_i(k)$ is the horizontal force on the cart. The feedback gain comes from a discrete-time LQR, $\mathbf{K}_i = -\text{dlqr}(\mathbf{A}_i, \mathbf{B}_i, \mathbf{Q}, \mathbf{R})$, weighted to prioritize angular stability.
 
@@ -180,7 +216,7 @@ A high SER means the predictor can be trusted; a low SER means open-loop extrapo
 \text{SER}_i^{\text{eff}}(k) = \min\left( \text{SER}_{\max},\; \frac{\text{SER}_i}{\min(\Delta_i^{\text{c}}(k),\, \Delta_{\text{decay}})} \right) \tag{10}
 ```
 
-$\Delta_{\text{decay}}$ limits the decay during long outages, and $\text{SER}_{\max}$ caps the ratio near equilibrium.
+$\Delta_{\text{decay}}$ limits the decay during long outages, and $\text{SER} _ {\max}$ caps the ratio near equilibrium.
 
 ### 3.4 Performance Objective
 
@@ -215,7 +251,7 @@ The test is purely local: the sensor needs no knowledge of the other plants, the
 The 6G SL has three roles:
 
 * **Event aggregation:** merges sensor pushes and controller pulls into one uplink priority queue.
-* **Semantic prioritization:** ranks entries using AoI, innovation magnitude $\Vert \mathbf{y}_i(k) - \hat{\mathbf{x}}_i(k)\Vert $, and actuator staleness.
+* **Semantic prioritization:** ranks entries using AoI, innovation magnitude $\Vert \mathbf{y}_i(k) - \hat{\mathbf{x}}_i(k)\Vert$, and actuator staleness.
 * **Duplex arbitration:** grants the top $M_{\text{UL}}$ uplink and top $M_{\text{DL}}$ downlink entries independently.
 
 Pull priority rises with controller-side AoI:
@@ -233,7 +269,10 @@ Downlink priority starts from the size of the planned command change and gains a
 Both queues are sorted in descending priority and deduplicated, so a plant holds at most one slot per direction:
 
 ```math
-\mathcal{G}^{\text{UL}}(k) = \text{TopM}\left(\tilde{\mathcal{Q}}^{\text{UL}}(k), M_{\text{UL}}\right), \qquad \mathcal{G}^{\text{DL}}(k) = \text{TopM}\left(\tilde{\mathcal{Q}}^{\text{DL}}(k), M_{\text{DL}}\right) \tag{16}
+\begin{aligned}
+\mathcal{G}^{\text{UL}}(k) &= \text{TopM}\left(\tilde{\mathcal{Q}}^{\text{UL}}(k),\; M_{\text{UL}}\right) \\
+\mathcal{G}^{\text{DL}}(k) &= \text{TopM}\left(\tilde{\mathcal{Q}}^{\text{DL}}(k),\; M_{\text{DL}}\right)
+\end{aligned} \tag{16}
 ```
 
 Unused uplink slots stay idle on purpose. Plants without a downlink grant keep their previous input.
@@ -269,28 +308,25 @@ flowchart TD
 **Algorithm 1: per-slot edge controller logic for plant $i$**
 
 ```text
-Require:   R_UL(k), y_i(k), x̂_i(k), u_i(k), Δc_i(k), SEReff_i(k), γUL_i(k)
-Constants: SER_th, γ_th, λ, τc, Δθ_base
+Inputs     R_UL(k), y_i(k), x_hat_i(k), u_i(k), AoI_c_i(k), SER_eff_i(k), SINR_i(k)
+Constants  SER_th, gamma_th, lambda, tau_c, dtheta_base
 
-if i ∈ R_UL(k) then                              # Condition A: fresh measurement
-    x̂_i(k)     ← y_i(k)
-    u*_i(k)    ← K_i · x̂_i(k)
-    ρbase_i(k) ← |u*_i(k) − u_i(k)| + 1.0
-    queue control action with priority ρbase_i(k)
-    π_i(k)     ← 0                               # clear pull flag
-else
-    U_i(k) ← SEReff_i(k) / SER_th + λ · γ_th / γUL_i(k)
-    if U_i(k) ≥ 1 then                           # Condition B: silence
-        no action queued
-    else                                         # Condition C: stale estimate
-        u*_i(k) ← K_i · x̂_i(k)
-        Δu_i    ← |K_i,3| · Δθ_base
-        if |u*_i(k) − u_i(k)| > Δu_i then
-            queue control action with priority |u*_i(k) − u_i(k)|
-        end if
-        π_i(k)  ← 1{Δc_i(k) ≥ τc}                # raise pull flag if too old
-    end if
-end if
+if i in R_UL(k):                                      # Condition A: fresh measurement
+    x_hat_i   = y_i(k)
+    u_star_i  = K_i * x_hat_i
+    priority  = |u_star_i - u_i| + 1.0
+    queue control action with priority
+    pull_i    = 0
+else:
+    U_i = SER_eff_i / SER_th + lambda * gamma_th / SINR_i
+    if U_i >= 1:                                      # Condition B: silence
+        queue nothing
+    else:                                             # Condition C: stale estimate
+        u_star_i  = K_i * x_hat_i
+        deadband  = |K_i[3]| * dtheta_base
+        if |u_star_i - u_i| > deadband:
+            queue control action with priority |u_star_i - u_i|
+        pull_i    = 1 if AoI_c_i >= tau_c else 0
 ```
 
 ### 4.4 Algorithm 1 Step by Step
@@ -315,7 +351,7 @@ Two details matter when implementing this:
 
 ### 4.5 Design Blocks and Interfaces
 
-This breakdown is derived from the paper's equations; it does not describe existing source files.
+This breakdown is derived from the paper's equations. Section 1.3 lists the file that implements each block.
 
 | Block | Runs at | Inputs | Outputs | Key parameters | Equations |
 |---|---|---|---|---|---|
@@ -323,8 +359,8 @@ This breakdown is derived from the paper's equations; it does not describe exist
 | Sensor trigger | Sensor | Current and last sent angle | Push MDU and priority | $\delta_i^{\text{s}}$ | (2), (13) |
 | Uplink arbiter | 6G SL | Push MDUs, pull flags, AoI | Uplink grants | $M_{\text{UL}}$, $\tau^{\text{c}}$ | (3), (14), (16) |
 | Uplink channel | Wireless network | Uplink grants, SINR | Received set | $\bar{\gamma}$, $\gamma_{\text{th}}$ | (4) |
-| Predictor and SER | Edge controller | Measurements, applied input | State estimate, effective SER | $\epsilon$, $\text{SER}_{\max}$, $\Delta_{\text{decay}}$ | (8a), (8b), (9), (10) |
-| Control logic | Edge controller | Estimate, SER, SINR, AoI | Commands, pull flags | $\text{SER}_{\text{th}}$, $\lambda$, $\tau^{\text{c}}$, $\Delta\theta_{\text{base}}$ | Algorithm 1 |
+| Predictor and SER | Edge controller | Measurements, applied input | State estimate, effective SER | $\epsilon$, $\text{SER} _ {\max}$, $\Delta_{\text{decay}}$ | (8a), (8b), (9), (10) |
+| Control logic | Edge controller | Estimate, SER, SINR, AoI | Commands, pull flags | $\text{SER} _ {\text{th}}$, $\lambda$, $\tau^{\text{c}}$, $\Delta\theta_{\text{base}}$ | Algorithm 1 |
 | Downlink arbiter | 6G SL | Queued commands, actuator AoI | Downlink grants | $M_{\text{DL}}$, $\tau^{\text{a}}$, $\beta$ | (5), (15), (16) |
 | AoI counters | 6G SL / controller | Received sets | Both AoI values | – | (6), (7) |
 
@@ -361,7 +397,7 @@ flowchart LR
 | Mean SINR | $\bar{\gamma}$ | 9.77 dB |
 | SINR decoding threshold | $\gamma_{\text{th}}$ | 0 dB |
 | Outage probability range | $P_{\text{out}}$ | 0.05 to 0.50 |
-| SER threshold | $\text{SER}_{\text{th}}$ | 50 |
+| SER threshold | $\text{SER} _ {\text{th}}$ | 50 |
 | SINR penalty weight | $\lambda$ | 1.0 |
 | AoI thresholds | $\tau^{\text{c}} = \tau^{\text{a}}$ | 10 slots |
 | Downlink boost strength | $\beta$ | 10 |
@@ -390,13 +426,13 @@ All methods share the same plant and channel parameters.
 
 ### 5.4 Parameters Not Specified in the Paper
 
-Anyone reproducing the simulation must choose these values, so exact numbers may differ from those below:
+The simulation in this repository has to assume these values (Section 7.3), so its numbers differ from the paper's:
 
 * Cart and pendulum masses, friction, and initial conditions
 * LQR weights $\mathbf{Q}$ and $\mathbf{R}$, and noise covariances $\mathbf{Q}_w$ and $\mathbf{R}_v$
 * Per-plant sensor thresholds $\delta_i^{\text{s}}$
-* $\text{SER}_{\max}$, $\Delta_{\text{decay}}$, and $\epsilon$
-* Number of runs, random seeds, and the parameter swept to produce Fig. 2
+* $\text{SER} _ {\max}$, $\Delta_{\text{decay}}$, and $\epsilon$
+* Number of runs and random seeds, and how the outage range was sampled
 
 ### 5.5 Parameter Tuning Guide
 
@@ -405,7 +441,7 @@ These directions follow from the equations with the other parameters held fixed.
 | Increase this | Direct effect | Trade-off |
 |---|---|---|
 | $\delta_i^{\text{s}}$ | Fewer sensor pushes | Larger unreported angle drift |
-| $\text{SER}_{\text{th}}$ | Condition B occurs less often | More commands and pulls to schedule |
+| $\text{SER} _ {\text{th}}$ | Condition B occurs less often | More commands and pulls to schedule |
 | $\lambda$ | Condition B occurs more often at low SINR | Fewer wasted packets, but slower correction on poor links |
 | $\tau^{\text{c}}$ | Pull requests are raised later | Less uplink traffic, but staler estimates |
 | $\tau^{\text{a}}$ | Downlink boost starts later | Stale actuators wait longer for priority |
@@ -480,19 +516,173 @@ Bold marks the proposed method, not the best value in each column.
 
 ---
 
-## 7. Conclusion and Future Work
+## 7. Simulation Code and Results
 
-The framework approaches the tracking accuracy of periodic schedulers at a fraction of their uplink rate, while avoiding the estimation drift of pure event triggering. The authors name three directions for future work:
+This section reports results from the code in this repository. They are separate from the paper's results in Section 6.
+
+### 7.1 How to Run
+
+Python 3.10 or newer is required.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+
+python run_simulation.py     # all experiments, 1 to 2 minutes on 8 cores
+python train_model.py        # training and evaluation, about 2 minutes
+python -m pytest             # automated tests
+```
+
+Add `--quick` to either script for a short check. A quick run overwrites the saved results unless `--out` names another folder; for training, also set `--model`.
+
+### 7.2 What Happens in Each Slot
+
+1. Sensors measure their plants, and the uplink scheduler grants slots.
+2. Fading decides which granted packets arrive. The estimator updates, and the controller-side AoI resets for plants that were heard.
+3. The controller applies Algorithm 1, and the downlink scheduler grants slots.
+4. Granted actuators apply their new command. All others hold the previous one.
+5. The plants and the predictor advance by one slot.
+
+### 7.3 Assumptions
+
+Values the paper does not give are listed under "Assumed" in `config.py`. The main ones are:
+
+| Quantity | Value |
+|---|---|
+| Cart mass, pendulum mass | 1.0 kg, 0.1 kg (point mass, no friction) |
+| LQR weights | $\mathbf{Q}$ = diag(1, 1, 100, 10), $\mathbf{R}$ = 1 |
+| Sensor threshold $\delta_i^{\text{s}}$ | 1.0° for every class |
+| Initial angle | Gaussian, 2° standard deviation |
+| SER cap, decay limit | 1000, 20 slots |
+
+The plants follow the linear model of Eq. (1) at any angle. Very large angles therefore mean that control was lost; they are not physical positions.
+
+**Outage sweep.** Results are averaged over outage probabilities of 5, 10, 15, 20, 30, 40, and 50 %. This is inferred, not stated in the paper: the average gives 75.7 % utilization, exactly the paper's baseline value, and the seven rates match the points in Fig. 2.
+
+### 7.4 Method Comparison
+
+Averages over seven outage levels and five seeds, 60 s each.
+
+| Method | RMS angle (deg) | Energy (N²s) | UL utilization (%) | UL Tx | DL Tx | Jain (1 s) |
+|---|---:|---:|---:|---:|---:|---:|
+| **Proposed (6G SL)** | 0.74 | 427 | 24.1 | 14481 | 27573 | 0.951 |
+| PureET | 1.52 | 11636 | 22.8 | 13690 | 13690 | 0.886 |
+| Round-Robin | 0.73 | 2486 | 75.7 | 45396 | 45396 | 0.989 |
+| Max-AoI | 0.50 | 148 | 75.7 | 45435 | 45435 | 0.994 |
+| Random | 2.52 | 35173 | 75.8 | 45454 | 45454 | 0.970 |
+
+<p align="center"><img src="results/tradeoff.png" alt="Tracking error against uplink rate for five methods across the outage sweep" width="680"></p>
+
+<p align="center"><img src="results/costs.png" alt="Error, energy, uplink rate and downlink rate for each method" width="900"></p>
+
+The Random and Round-Robin averages are dominated by loops that lose control at 40 to 50 % outage. At 10 % outage, their RMS errors are 0.53° and 0.50°.
+
+**Compared with the paper**
+
+| Finding | Paper | This simulation |
+|---|---|---|
+| Proposed method has lower error than PureET | 0.80° vs. 1.95° | 0.74° vs. 1.52° |
+| Proposed method uses less energy than PureET | 60× less | 27× less |
+| Uplink reduction against periodic methods | 9.9× | **3.1×** |
+| Proposed method sends less uplink than PureET | Yes (4610 vs. 11443) | **No** (14481 vs. 13690) |
+| Lower SINR shifts decisions to Condition B | Yes | Yes |
+
+The uplink saving is the main result that was **not reproduced**. With a pull limit of 10 slots, pull requests alone keep the uplink near 200 to 300 packets/s. Halving and doubling the main assumed parameters did not bring it close to the paper's 77 packets/s, so the paper's implementation probably differs in a detail that is not published.
+
+### 7.5 Closed-Loop Behaviour
+
+<p align="center"><img src="results/traces.png" alt="Pendulum angle over five seconds for one plant per class, proposed method against PureET" width="720"></p>
+
+PureET swings repeatedly because its actuators hold old commands until the next event. The proposed method keeps correcting from its prediction between measurements.
+
+<p align="center"><img src="results/conditions.png" alt="Share of controller decisions A, B and C at each outage probability" width="640"></p>
+
+As the channel worsens, the share of silent decisions (Condition B) rises from 29 % to 65 %.
+
+### 7.6 Ablation: What Each Mechanism Contributes
+
+Each variant removes one mechanism, at 10 % outage.
+
+<p align="center"><img src="results/ablation.png" alt="Error, energy, uplink and downlink rate after removing each mechanism" width="900"></p>
+
+* **Controller pull matters most.** Without it, RMS error doubles from 0.72° to 1.48°, although uplink traffic falls by 61 %.
+* **The deadband halves downlink traffic**, from 1000 to 479 packets/s, with almost no change in error.
+* **SER–SINR silence is a trade-off here.** It saves 14 % of uplink traffic but raises error from 0.57° to 0.72°.
+* **Gain normalization has little effect** with these assumed plants.
+
+Section 5.4 parameters are varied in `results/sensitivity.csv`.
+
+---
+
+## 8. Learned Pull Policy
+
+### 8.1 Idea
+
+The fixed rule pulls a measurement when it reaches a certain age. The learned policy instead predicts how wrong the current command is likely to be, and pulls only when that error matters. It replaces the SER, SINR, and AoI tests of Algorithm 1. Sensor pushes, the deadband, and slot arbitration stay the same. This is an extension by this repository and is not part of the paper.
+
+```mermaid
+flowchart LR
+    F["Controller data<br/>age, estimate, last SER, class"] --> N["Neural network<br/>10 inputs, 2 × 64 units"]
+    N --> E["Predicted command error"]
+    E --> D{"Above threshold?"}
+    D -- Yes --> P["Pull a measurement"]
+    D -- No --> S["Stay silent"]
+```
+
+### 8.2 Training
+
+| Step | Detail |
+|---|---|
+| Target | Command error as an angle, $\lvert \mathbf{K} _ i(\mathbf{x} _ i - \hat{\mathbf{x}} _ i) \rvert / \lvert K_{i,3} \rvert$, capped at 5° |
+| Inputs | Only quantities the edge controller knows |
+| Round 1 | Data from the fixed rule with four different age limits |
+| Round 2 | Adds data gathered while the first model controls the pulls |
+| Data | 188915 training, 63233 validation, and 62980 test samples |
+| Split | By whole run, so no run appears in two splits |
+| Optimizer | Adam with a decaying step size; stops when validation loss stops improving |
+
+<p align="center"><img src="results/training/learning_curve.png" alt="Training and validation loss per epoch" width="560"> <img src="results/training/calibration.png" alt="Mean predicted error against mean actual error" width="400"></p>
+
+### 8.3 Results
+
+**Prediction on unseen test runs**
+
+| Predictor | Mean absolute error | RMSE | R² |
+|---|---:|---:|---:|
+| **Neural network** | 0.311° | 0.475° | 0.569 |
+| Lookup by class and age | 0.338° | 0.548° | 0.425 |
+
+**Closed loop, five new seeds at outage levels not used in training**
+
+| Outage | Pull rule | RMS angle (deg) | Uplink (packets/s) | Energy (N²s) |
+|---:|---|---:|---:|---:|
+| 10 % | Fixed (10 slots) | 0.756 | 255 | 216 |
+| 10 % | **Learned** | 0.687 | 191 | 119 |
+| 30 % | Fixed (10 slots) | 0.768 | 237 | 223 |
+| 30 % | **Learned** | 0.695 | 187 | 121 |
+
+The learned rule had lower error and lower uplink on all five seeds at both outage levels. Its threshold of 0.6° was chosen on separate runs. A better-tuned fixed rule narrows the gap: with a limit of 15 slots at 10 % outage it needs 184 packets/s, but its error is still 0.755°.
+
+<p align="center"><img src="results/training/policy_tradeoff.png" alt="Error against uplink rate for the fixed and learned pull rules at two outage levels" width="820"></p>
+
+The model was trained and tested on this simulator only. New plants, noise levels, or real hardware would need retraining.
+
+---
+
+## 9. Conclusion and Future Work
+
+According to the paper, the framework approaches the tracking accuracy of periodic schedulers at a fraction of their uplink rate, while avoiding the estimation drift of pure event triggering. The authors name three directions for future work:
 
 1. Formal stability and convergence guarantees under stochastic outages.
 2. Downlink fading with PHY-layer link adaptation.
 3. A learning-assisted Model Predictive Control layer above the existing communication substrate.
 
-## 8. Acknowledgments
+## 10. Acknowledgments
 
 The authors acknowledge support from the Swedish Knowledge Foundation via the IRS TransTech, Mid Sweden University, and from the Center of Excellence Ex-Emerge at the University of L'Aquila, funded by the Italian Government under CIPE Resolution 70/2017.
 
-## 9. References
+## 11. References
 
 1. P. Park et al., "Wireless network design for control systems: A survey," *IEEE Commun. Surv. Tutor.*, vol. 20, no. 2, pp. 978–1013, 2017.
 2. W. Saad et al., "A vision of 6G wireless systems: Applications, trends, technologies, and open research problems," *IEEE Netw.*, vol. 34, no. 3, pp. 134–142, 2020.
