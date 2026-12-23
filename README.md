@@ -128,17 +128,17 @@ This README summarizes the following paper, included in this repository as [Sema
 
 Each plant $i \in \lbrace 1,\dots,N\rbrace$ is an inverted pendulum on a cart, a standard open-loop unstable benchmark. Its state holds cart position, cart velocity, pendulum angle, and angular velocity:
 
-```math
+```text
 \mathbf{x}_i(k) = \begin{bmatrix} p_i(k) & \dot{p}_i(k) & \theta_i(k) & \dot{\theta}_i(k) \end{bmatrix}^\top
 ```
 
 Linearizing around the upright equilibrium and applying a zero-order hold with sampling period $T_s$ gives the dynamics (1) and the full-state measurement (2):
 
-```math
+```text
 \mathbf{x}_i(k+1) = \mathbf{A}_i \mathbf{x}_i(k) + \mathbf{B}_i u_i(k) + \mathbf{w}_i(k) \tag{1}
 ```
 
-```math
+```text
 \mathbf{y}_i(k) = \mathbf{C}\,\mathbf{x}_i(k) + \mathbf{v}_i(k) \tag{2}
 ```
 
@@ -150,25 +150,25 @@ The input $u_i(k)$ is the horizontal force on the cart. The feedback gain comes 
 
 In each slot, the scheduled sets are bounded by separate uplink and downlink budgets:
 
-```math
+```text
 |\mathcal{G}^{\text{UL}}(k)| \le M_{\text{UL}}, \qquad |\mathcal{G}^{\text{DL}}(k)| \le M_{\text{DL}} \tag{3}
 ```
 
 **Uplink: Rayleigh block fading with outage.** The received SINR is $\gamma_i(k) = \bar{\gamma}\,|h_i(k)|^2$, and a packet is lost when it falls below the decoding threshold $\gamma_{\text{th}}$:
 
-```math
+```text
 P_{\text{out}} = \Pr[\gamma < \gamma_{\text{th}}] = 1 - \exp\left(-\gamma_{\text{th}} / \bar{\gamma}\right)
 ```
 
 With success indicator $S_i(k) \in \lbrace 0,1\rbrace$, the received uplink set is
 
-```math
+```text
 \mathcal{R}^{\text{UL}}(k) = \{\, i \in \mathcal{G}^{\text{UL}}(k) : S_i(k) = 1 \,\} \tag{4}
 ```
 
 **Downlink: capacity-limited but error-free.** The base station has more transmit power and antennas than the sensor nodes, so every granted command arrives:
 
-```math
+```text
 \mathcal{R}^{\text{DL}}(k) = \mathcal{G}^{\text{DL}}(k) \tag{5}
 ```
 
@@ -180,11 +180,11 @@ With success indicator $S_i(k) \in \lbrace 0,1\rbrace$, the received uplink set 
 
 The controller-side AoI counts slots since the last received measurement and gates pull requests. The actuator-side AoI counts slots since the last delivered command and gates downlink priority boosts.
 
-```math
+```text
 \Delta_i^{\text{c}}(k+1) = \begin{cases} 1, & i \in \mathcal{R}^{\text{UL}}(k) \\ \Delta_i^{\text{c}}(k) + 1, & \text{otherwise} \end{cases} \tag{6}
 ```
 
-```math
+```text
 \Delta_i^{\text{a}}(k+1) = \begin{cases} 1, & i \in \mathcal{R}^{\text{DL}}(k) \\ \Delta_i^{\text{a}}(k) + 1, & \text{otherwise} \end{cases} \tag{7}
 ```
 
@@ -192,11 +192,11 @@ The controller-side AoI counts slots since the last received measurement and gat
 
 The controller adopts a measurement when one arrives, keeps its prediction otherwise, and then propagates the estimate through the plant model:
 
-```math
+```text
 \hat{\mathbf{x}}_i(k|k) = \begin{cases} \mathbf{y}_i(k), & i \in \mathcal{R}^{\text{UL}}(k) \\ \hat{\mathbf{x}}_i(k|k-1), & \text{otherwise} \end{cases} \tag{8a}
 ```
 
-```math
+```text
 \hat{\mathbf{x}}_i(k+1|k) = \mathbf{A}_i \hat{\mathbf{x}}_i(k|k) + \mathbf{B}_i u_i(k) \tag{8b}
 ```
 
@@ -206,13 +206,13 @@ As $\Delta_i^{\text{c}}$ grows, noise and linearization error accumulate in the 
 
 SER compares the size of the predicted state $\hat{\mathbf{x}}_i^-(k) = \mathbf{A}_i \hat{\mathbf{x}}_i(k-1) + \mathbf{B}_i u_i(k-1)$ with its error against a fresh measurement:
 
-```math
+```text
 \text{SER}_i(k) = \frac{\|\hat{\mathbf{x}}_i^-(k)\|^2 + \epsilon}{\|\mathbf{y}_i(k) - \hat{\mathbf{x}}_i^-(k)\|^2 + \epsilon} \tag{9}
 ```
 
 A high SER means the predictor can be trusted; a low SER means open-loop extrapolation is unsafe. The regularizer $\epsilon > 0$ keeps the ratio well defined near equilibrium. Between measurements, the last SER decays with age:
 
-```math
+```text
 \text{SER}_i^{\text{eff}}(k) = \min\left( \text{SER}_{\max},\; \frac{\text{SER}_i}{\min(\Delta_i^{\text{c}}(k),\, \Delta_{\text{decay}})} \right) \tag{10}
 ```
 
@@ -222,11 +222,11 @@ $\Delta_{\text{decay}}$ limits the decay during long outages, and $\text{SER} _ 
 
 The goal is to stabilize every plant while minimizing both the RMS angular deviation (control cost) and the number of successful uplink transmissions (communication cost):
 
-```math
+```text
 J_\theta^{\text{RMS}} = \sqrt{\frac{1}{KN} \sum_{k=0}^{K-1} \sum_{i=1}^{N} \theta_i^2(k)} \tag{11}
 ```
 
-```math
+```text
 J_{\text{tx}} = \sum_{k=0}^{K-1} \sum_{i=1}^{N} \mathbf{1}\{ i \in \mathcal{R}^{\text{UL}}(k) \} \tag{12}
 ```
 
@@ -240,7 +240,7 @@ The organizing principle is that a channel slot is worth spending only when the 
 
 Each sensor remembers its last successfully transmitted angle and computes the innovation $\eta_i^{\text{s}}(k) = |\theta_i(k) - \theta_i^{\text{last}}|$. It creates a measurement data unit (MDU) only when $\eta_i^{\text{s}}(k) > \delta_i^{\text{s}}$, where the threshold is tailored to the plant. The push priority is normalized across plant types:
 
-```math
+```text
 \rho_i^{\text{push}}(k) = \frac{\eta_i^{\text{s}}(k)}{\delta_i^{\text{s}}} \tag{13}
 ```
 
@@ -256,19 +256,19 @@ The 6G SL has three roles:
 
 Pull priority rises with controller-side AoI:
 
-```math
+```text
 \rho_i^{\text{pull}}(k) = \frac{\Delta_i^{\text{c}}(k)}{\max(\tau^{\text{c}}, 1)} \tag{14}
 ```
 
 Downlink priority starts from the size of the planned command change and gains a boost once the actuator is stale, with strength $\beta > 0$:
 
-```math
+```text
 \rho_i^{\text{DL}}(k) = \rho_i^{\text{base}}(k) + \beta\, \mathbf{1}\{\Delta_i^{\text{a}}(k) \ge \tau^{\text{a}}\}\, \frac{\Delta_i^{\text{a}}(k)}{\tau^{\text{a}}} \tag{15}
 ```
 
 Both queues are sorted in descending priority and deduplicated, so a plant holds at most one slot per direction:
 
-```math
+```text
 \begin{aligned}
 \mathcal{G}^{\text{UL}}(k) &= \text{TopM}\left(\tilde{\mathcal{Q}}^{\text{UL}}(k),\; M_{\text{UL}}\right) \\
 \mathcal{G}^{\text{DL}}(k) &= \text{TopM}\left(\tilde{\mathcal{Q}}^{\text{DL}}(k),\; M_{\text{DL}}\right)
@@ -281,7 +281,7 @@ Unused uplink slots stay idle on purpose. Plants without a downlink grant keep t
 
 Each plant falls into exactly one branch per slot. Without a fresh measurement, the choice depends on the SER–SINR uniformity score:
 
-```math
+```text
 U_i(k) = \frac{\text{SER}_i^{\text{eff}}(k)}{\text{SER}_{\text{th}}} + \lambda \frac{\gamma_{\text{th}}}{\gamma_i^{\text{UL}}(k)}
 ```
 
@@ -522,7 +522,7 @@ This section reports results from the code in this repository. They are separate
 
 ### 7.1 How to Run
 
-Python 3.10 or newer is required.
+Python 3.10 or newer version is required.
 
 ```bash
 python3 -m venv .venv
